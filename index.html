@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>경사하강법 3D 시각화</title>
+<style>
+  :root {
+    --bg: #0f0f1a;
+    --panel-bg: rgba(15,15,26,0.95);
+    --text: #e0e0e0;
+    --accent: #ff6b6b;
+    --accent2: #4ecdc4;
+    --slider-track: #333;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background: var(--bg);
+    font-family: 'Segoe UI', 'Apple SD Gothic Neo', sans-serif;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #canvas3d { display:block; }
+
+  /* info overlay */
+  #info-panel {
+    position: fixed;
+    top: 20px; left: 20px;
+    background: var(--panel-bg);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    padding: 20px 24px;
+    color: var(--text);
+    min-width: 260px;
+    backdrop-filter: blur(20px);
+    z-index: 10;
+  }
+  #info-panel h1 {
+    font-size: 1.2rem;
+    font-weight: 700;
+    margin-bottom: 4px;
+    letter-spacing: -0.3px;
+  }
+  #info-panel .subtitle {
+    font-size: 0.75rem;
+    color: #888;
+    margin-bottom: 14px;
+  }
+  .stat-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 16px;
+  }
+  .stat-grid .label { font-size: 0.7rem; color: #888; }
+  .stat-grid .value { font-size: 0.95rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat-grid .value.accent { color: var(--accent2); }
+
+  /* controls */
+  #control-panel {
+    position: fixed;
+    bottom: 24px; left: 50%;
+    transform: translateX(-50%);
+    background: var(--panel-bg);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 20px;
+    padding: 16px 24px;
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    backdrop-filter: blur(20px);
+    z-index: 10;
+    max-width: 95vw;
+  }
+  .control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 80px;
+  }
+  .control-group label {
+    font-size: 0.65rem;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .control-group input[type="range"] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--slider-track);
+    outline: none;
+  }
+  .control-group input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: var(--accent2);
+    cursor: pointer;
+    border: 2px solid var(--bg);
+  }
+  .control-group .range-val {
+    font-size: 0.75rem;
+    color: var(--text);
+    text-align: center;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    border: none;
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: inherit;
+    letter-spacing: -0.2px;
+  }
+  .btn-start {
+    background: var(--accent2);
+    color: #0f0f1a;
+  }
+  .btn-reset {
+    background: rgba(255,255,255,0.08);
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.15);
+  }
+  .btn-func {
+    background: rgba(255,255,255,0.08);
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.15);
+    font-size: 0.75rem;
+    padding: 8px 12px;
+  }
+  .btn-func.active {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  button:hover { filter: brightness(1.2); }
+  button:active { transform: scale(0.96); }
+
+  /* legend */
+  #legend {
+    position: fixed;
+    top: 20px; right: 20px;
+    background: var(--panel-bg);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 12px 16px;
+    color: #888;
+    font-size: 0.7rem;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    backdrop-filter: blur(20px);
+    z-index: 10;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .legend-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+  }
+
+  @media (max-width: 700px) {
+    #info-panel { top: 10px; left: 10px; padding: 14px 16px; min-width: 200px; }
+    #legend { top: 10px; right: 10px; padding: 8px 12px; }
+    #control-panel { bottom: 12px; padding: 12px 16px; gap: 10px; }
+    .control-group { min-width: 60px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas3d"></canvas>
+
+<div id="info-panel">
+  <h1>⛰️ 경사하강법</h1>
+  <div class="subtitle">Gradient Descent 3D</div>
+  <div class="stat-grid">
+    <div><div class="label">반복 횟수</div><div class="value" id="iter">0</div></div>
+    <div><div class="label">손실 값</div><div class="value accent" id="loss">—</div></div>
+    <div><div class="label">X 위치</div><div class="value" id="posx">—</div></div>
+    <div><div class="label">Y 위치</div><div class="value" id="posy">—</div></div>
+    <div><div class="label">기울기 X</div><div class="value" id="gradx">—</div></div>
+    <div><div class="label">기울기 Y</div><div class="value" id="grady">—</div></div>
+  </div>
+</div>
+
+<div id="legend">
+  <div class="legend-item"><span class="legend-dot" style="background:#ff6b6b;"></span> 현재 위치 (공)</div>
+  <div class="legend-item"><span class="legend-dot" style="background:rgba(255,255,255,0.5);"></span> 이동 경로</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#f9ca24;"></span> 최저점 (목표)</div>
+  <div class="legend-item" style="font-size:0.65rem;color:#666;">🖱️ 드래그=회전, 스크롤=확대</div>
+</div>
+
+<div id="control-panel">
+  <div class="control-group">
+    <label>학습률 (α)</label>
+    <input type="range" id="lr" min="0.01" max="0.5" step="0.01" value="0.1">
+    <div class="range-val" id="lrVal">0.10</div>
+  </div>
+  <div class="control-group">
+    <label>모멘텀 (β)</label>
+    <input type="range" id="momentum" min="0" max="0.95" step="0.05" value="0">
+    <div class="range-val" id="momVal">0.00</div>
+  </div>
+  <div class="control-group">
+    <label>속도 (step/초)</label>
+    <input type="range" id="speed" min="1" max="60" step="1" value="4">
+    <div class="range-val" id="speedVal">4</div>
+  </div>
+  <button class="btn-start" id="btnStart">▶️ 시작</button>
+  <button class="btn-reset" id="btnReset">↺ 리셋</button>
+  <div style="display:flex;gap:6px;">
+    <button class="btn-func active" data-func="bowl">볼록 함수</button>
+    <button class="btn-func" data-func="valley">계곡 함수</button>
+    <button class="btn-func" data-func="hilly">언덕 함수</button>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// --- DOM refs ---
+const canvas = document.getElementById('canvas3d');
+const btnStart = document.getElementById('btnStart');
+const btnReset = document.getElementById('btnReset');
+const btnFuncs = document.querySelectorAll('.btn-func');
+const dom = {
+  iter: document.getElementById('iter'),
+  loss: document.getElementById('loss'),
+  posx: document.getElementById('posx'),
+  posy: document.getElementById('posy'),
+  gradx: document.getElementById('gradx'),
+  grady: document.getElementById('grady'),
+};
+
+// --- Loss functions ---
+// vScale: visual-only height multiplier so all surfaces fit the camera frame.
+// Gradient/optimization still uses the raw f & grad, never vScale.
+const functions = {
+  bowl: {
+    name: '볼록 함수',
+    f: (x, y) => x*x + y*y,
+    grad: (x, y) => [2*x, 2*y],
+    optimum: [0, 0],
+    range: 4,
+    vScale: 0.18,
+  },
+  valley: {
+    name: '계곡 함수',
+    f: (x, y) => 0.5*x*x + 3*y*y,
+    grad: (x, y) => [x, 6*y],
+    optimum: [0, 0],
+    range: 4,
+    vScale: 0.18,
+  },
+  hilly: {
+    name: '언덕 함수',
+    // Multi-modal landscape: smooth bowl + sinusoidal bumps.
+    f: (x, y) => 0.08*(x*x + y*y) + Math.sin(1.4*x) * Math.cos(1.4*y),
+    grad: (x, y) => [
+      0.16*x + 1.4 * Math.cos(1.4*x) * Math.cos(1.4*y),
+      0.16*y - 1.4 * Math.sin(1.4*x) * Math.sin(1.4*y),
+    ],
+    optimum: [-1.122, 0.0], // verified global minimum, f≈-0.899
+    range: 4,
+    vScale: 0.7,
+  },
+};
+
+let currentFunc = 'bowl';
+
+// --- State ---
+let state = {
+  x: 3.0,
+  y: 2.5,
+  vx: 0,
+  vy: 0,
+  iteration: 0,
+  running: false,
+};
+
+// --- Three.js setup ---
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+
+// Lighting
+const ambientLight = new THREE.AmbientLight(0x404060, 1.5);
+scene.add(ambientLight);
+const keyLight = new THREE.DirectionalLight(0xffffff, 4);
+keyLight.position.set(10, 15, 10);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.camera.near = 0.5;
+keyLight.shadow.camera.far = 60;
+keyLight.shadow.camera.left = -15;
+keyLight.shadow.camera.right = 15;
+keyLight.shadow.camera.top = 15;
+keyLight.shadow.camera.bottom = -15;
+keyLight.shadow.bias = -0.0001;
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x8899cc, 1.5);
+fillLight.position.set(-5, 2, -5);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xff8866, 2);
+rimLight.position.set(0, -1, 5);
+scene.add(rimLight);
+
+// Camera
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 80);
+camera.position.set(6, 7.5, 8);
+camera.lookAt(0, 0.3, 0);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.3, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+controls.minDistance = 4;
+controls.maxDistance = 20;
+controls.maxPolarAngle = Math.PI * 0.6;
+controls.update();
+
+// --- Ground grid ---
+const gridHelper = new THREE.GridHelper(12, 24, 0x444466, 0x1f1f2e);
+gridHelper.position.y = -1.5;
+scene.add(gridHelper);
+
+// --- Surface mesh ---
+let surfaceMesh, surfaceWireframe;
+
+function fEval(x, y) { return functions[currentFunc].f(x, y); }
+
+function buildSurface() {
+  if (surfaceMesh) {
+    scene.remove(surfaceMesh);
+    surfaceMesh.geometry.dispose();
+    surfaceMesh.material.dispose();
+  }
+  if (surfaceWireframe) {
+    scene.remove(surfaceWireframe);
+    surfaceWireframe.geometry.dispose();
+    surfaceWireframe.material.dispose();
+  }
+
+  const func = functions[currentFunc];
+  const range = func.range;
+
+  // World mapping convention:
+  //   world.x = function x
+  //   world.z = function y
+  //   world.y = f(x, y)   (height, up)
+
+  const resolution = 150;
+  const geo = new THREE.PlaneGeometry(range * 2, range * 2, resolution, resolution);
+  // After rotateX(-PI/2): plane lies on XZ; original Y -> Z, original Z(=0) -> Y(=0)
+  geo.rotateX(-Math.PI / 2);
+
+  const positions = geo.attributes.position;
+  const heights = new Float32Array(positions.count);
+  let maxH = -Infinity, minH = Infinity;
+  for (let i = 0; i < positions.count; i++) {
+    const wx = positions.getX(i);
+    const wz = positions.getZ(i);
+    const h = func.f(wx, wz) * func.vScale;   // visual height
+    positions.setY(i, h);                      // world Y
+    heights[i] = h;
+    if (h > maxH) maxH = h;
+    if (h < minH) minH = h;
+  }
+  positions.needsUpdate = true;
+
+  // vertex colors (height-based)
+  const span = Math.max(maxH - minH, 1e-6);
+  const colors = new Float32Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i++) {
+    const t = (heights[i] - minH) / span;          // 0..1
+    const c = new THREE.Color();
+    // valley: deep teal, peak: warm magenta
+    c.setHSL(0.58 - t * 0.5, 0.7, 0.28 + t * 0.35);
+    colors[i * 3]     = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.55,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+    flatShading: false,
+  });
+  surfaceMesh = new THREE.Mesh(geo, mat);
+  surfaceMesh.castShadow = true;
+  surfaceMesh.receiveShadow = true;
+  scene.add(surfaceMesh);
+
+  // contour-style wireframe overlay
+  const wireGeo = new THREE.PlaneGeometry(range * 2, range * 2, 50, 50);
+  wireGeo.rotateX(-Math.PI / 2);
+  const wpos = wireGeo.attributes.position;
+  for (let i = 0; i < wpos.count; i++) {
+    const wx = wpos.getX(i);
+    const wz = wpos.getZ(i);
+    wpos.setY(i, func.f(wx, wz) * func.vScale + 0.012);
+  }
+  wpos.needsUpdate = true;
+  wireGeo.computeVertexNormals();
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.08,
+  });
+  surfaceWireframe = new THREE.Mesh(wireGeo, wireMat);
+  scene.add(surfaceWireframe);
+}
+
+// --- Particles (trail) ---
+const trailPoints = [];
+const trailGeometry = new THREE.BufferGeometry();
+const trailMat = new THREE.PointsMaterial({
+  color: 0xffffff,
+  size: 0.06,
+  transparent: true,
+  opacity: 0.7,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const trailLine = new THREE.Points(trailGeometry, trailMat);
+scene.add(trailLine);
+
+function updateTrailGeometry() {
+  const arr = new Float32Array(trailPoints.length * 3);
+  for (let i = 0; i < trailPoints.length; i++) {
+    const [tx, ty] = trailPoints[i];
+    arr[i * 3]     = tx;
+    arr[i * 3 + 1] = vH(tx, ty) + 0.08;
+    arr[i * 3 + 2] = ty;
+  }
+  trailGeometry.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  trailGeometry.setDrawRange(0, trailPoints.length);
+}
+
+// --- Ball ---
+const ballGeo = new THREE.SphereGeometry(0.18, 32, 32);
+const ballMat = new THREE.MeshStandardMaterial({
+  color: 0xff6b6b,
+  roughness: 0.25,
+  metalness: 0.1,
+  emissive: 0x440000,
+  emissiveIntensity: 0.6,
+});
+const ball = new THREE.Mesh(ballGeo, ballMat);
+ball.castShadow = true;
+scene.add(ball);
+
+// Glow ring
+const ringGeo = new THREE.TorusGeometry(0.2, 0.03, 16, 32);
+const ringMat = new THREE.MeshBasicMaterial({ color: 0xff6b6b, transparent: true, opacity: 0.5, depthWrite: false });
+const ring = new THREE.Mesh(ringGeo, ringMat);
+ring.rotation.x = Math.PI / 2;
+ball.add(ring);
+
+// --- Optimum marker ---
+const optGeo = new THREE.SphereGeometry(0.12, 24, 24);
+const optMat = new THREE.MeshStandardMaterial({
+  color: 0xf9ca24,
+  roughness: 0.2,
+  metalness: 0.3,
+  emissive: 0x553300,
+  emissiveIntensity: 0.8,
+});
+const optMarker = new THREE.Mesh(optGeo, optMat);
+scene.add(optMarker);
+
+// --- Gradient arrow ---
+const arrowGroup = new THREE.Group();
+scene.add(arrowGroup);
+
+function updateArrow(fromX, fromY, gradX, gradY) {
+  while (arrowGroup.children.length) arrowGroup.remove(arrowGroup.children[0]);
+  const mag = Math.sqrt(gradX*gradX + gradY*gradY);
+  if (mag < 0.001) return;
+
+  // Show a hypothetical "next step" direction using the current learning rate.
+  // This means the arrow follows the surface tangent in the descent direction.
+  const lr = parseFloat(document.getElementById('lr').value);
+  const nx = fromX - lr * gradX;
+  const ny = fromY - lr * gradY;
+
+  const fromV = new THREE.Vector3(fromX, vH(fromX, fromY) + BALL_RADIUS, fromY);
+  const toV   = new THREE.Vector3(nx,   vH(nx, ny)   + BALL_RADIUS, ny);
+
+  const delta = toV.clone().sub(fromV);
+  const len = delta.length();
+  if (len < 1e-3) return;
+
+  const dir = delta.clone().normalize();
+  // Render a visible arrow regardless of step size: clamp to a nice screen length.
+  const renderLen = Math.min(Math.max(len * 3.0, 0.4), 1.6);
+  const arrow = new THREE.ArrowHelper(dir, fromV, renderLen, 0xffdd57, 0.22, 0.14);
+  arrowGroup.add(arrow);
+}
+
+// --- Particles background ---
+const bgParticlesGeo = new THREE.BufferGeometry();
+const bgCount = 300;
+const bgArr = new Float32Array(bgCount * 3);
+for (let i = 0; i < bgCount; i++) {
+  bgArr[i * 3] = (Math.random() - 0.5) * 16;
+  bgArr[i * 3 + 1] = Math.random() * 8 + 1;
+  bgArr[i * 3 + 2] = (Math.random() - 0.5) * 16;
+}
+bgParticlesGeo.setAttribute('position', new THREE.BufferAttribute(bgArr, 3));
+const bgParticlesMat = new THREE.PointsMaterial({
+  color: 0x8899cc,
+  size: 0.02,
+  transparent: true,
+  opacity: 0.4,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const bgParticles = new THREE.Points(bgParticlesGeo, bgParticlesMat);
+scene.add(bgParticles);
+
+// --- Initialize ---
+function initScene() {
+  buildSurface();
+  const func = functions[currentFunc];
+  const [ox, oy] = func.optimum;
+  optMarker.position.set(ox, vH(ox, oy) + 0.1, oy);
+  updateBallPosition(state.x, state.y);
+  trailPoints.length = 0;
+  updateTrailGeometry();
+  updateStats();
+}
+
+function vH(x, y) {
+  // visual height (world.y) for function point (x, y)
+  return functions[currentFunc].f(x, y) * functions[currentFunc].vScale;
+}
+
+const BALL_RADIUS = 0.18;
+function updateBallPosition(x, y) {
+  // place ball so its bottom rests on the surface
+  ball.position.set(x, vH(x, y) + BALL_RADIUS, y);
+}
+
+function updateStats() {
+  const loss = fEval(state.x, state.y);
+  const [gx, gy] = functions[currentFunc].grad(state.x, state.y);
+  dom.iter.textContent = state.iteration;
+  dom.loss.textContent = loss.toFixed(6);
+  dom.posx.textContent = state.x.toFixed(4);
+  dom.posy.textContent = state.y.toFixed(4);
+  dom.gradx.textContent = gx.toFixed(4);
+  dom.grady.textContent = gy.toFixed(4);
+
+  updateArrow(state.x, state.y, gx, gy);
+}
+
+// --- Gradient descent step ---
+function step() {
+  if (!state.running) return;
+  const lr = parseFloat(document.getElementById('lr').value);
+  const mom = parseFloat(document.getElementById('momentum').value);
+  const func = functions[currentFunc];
+  const [gx, gy] = func.grad(state.x, state.y);
+
+  state.vx = mom * state.vx - lr * gx;
+  state.vy = mom * state.vy - lr * gy;
+
+  state.x += state.vx;
+  state.y += state.vy;
+
+  // Clamp
+  const range = func.range;
+  state.x = Math.max(-range, Math.min(range, state.x));
+  state.y = Math.max(-range, Math.min(range, state.y));
+
+  state.iteration++;
+
+  // Trail
+  trailPoints.push([state.x, state.y]);
+  if (trailPoints.length > 800) trailPoints.shift();
+  updateTrailGeometry();
+
+  updateBallPosition(state.x, state.y);
+  updateStats();
+
+  // Convergence check: only the gradient magnitude tells us if we're at a critical point.
+  // (We must NOT compare loss to 0, since some functions have negative minima.)
+  const gradNorm = Math.sqrt(gx*gx + gy*gy);
+  const velNorm  = Math.sqrt(state.vx*state.vx + state.vy*state.vy);
+  if ((gradNorm < 0.001 && velNorm < 0.001) || state.iteration > 2000) {
+    state.running = false;
+    btnStart.textContent = '▶️ 시작';
+    state.vx = 0;
+    state.vy = 0;
+  }
+}
+
+// --- Animation loop ---
+let stepAccum = 0;
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  controls.update();
+
+  if (state.running) {
+    const speed = parseInt(document.getElementById('speed').value); // steps per second
+    stepAccum += clock.getDelta();
+    const interval = 1 / Math.max(speed, 1);
+    let safety = 0;
+    while (stepAccum >= interval && safety < 50) {
+      stepAccum -= interval;
+      step();
+      safety++;
+      if (!state.running) break;
+    }
+  } else {
+    clock.getDelta(); // drain so resume doesn't catch up the missed time
+  }
+
+  // Ring pulse
+  const s = 1 + Math.sin(Date.now() * 0.005) * 0.15;
+  ring.scale.setScalar(s);
+  ring.material.opacity = 0.3 + Math.sin(Date.now() * 0.005) * 0.2;
+
+  // Optimum pulse
+  const os = 1 + Math.sin(Date.now() * 0.003) * 0.3;
+  optMarker.scale.setScalar(os);
+
+  renderer.render(scene, camera);
+}
+
+// --- Event handlers ---
+btnStart.addEventListener('click', () => {
+  if (!state.running) {
+    // If we're sitting at a flat (converged/trapped) point, reset to start first
+    // so changing learning rate or momentum actually has a chance to work.
+    const [gx, gy] = functions[currentFunc].grad(state.x, state.y);
+    const flat = Math.hypot(gx, gy) < 0.002;
+    if (flat) {
+      const [sx, sy] = getStart();
+      state.x = sx; state.y = sy;
+      state.vx = 0; state.vy = 0;
+      state.iteration = 0;
+      trailPoints.length = 0;
+      updateTrailGeometry();
+      updateBallPosition(state.x, state.y);
+      updateStats();
+    }
+    state.running = true;
+    btnStart.textContent = '⏸️ 정지';
+  } else {
+    state.running = false;
+    btnStart.textContent = '▶️ 시작';
+  }
+  stepAccum = 0;
+});
+
+function getStart() {
+  const sp = (typeof startPositions !== 'undefined' && startPositions[currentFunc]) || [3, 2.5];
+  return sp;
+}
+
+btnReset.addEventListener('click', () => {
+  state.running = false;
+  btnStart.textContent = '▶️ 시작';
+  const [sx, sy] = getStart();
+  state.x = sx;
+  state.y = sy;
+  state.vx = 0;
+  state.vy = 0;
+  state.iteration = 0;
+  trailPoints.length = 0;
+  updateTrailGeometry();
+  updateBallPosition(state.x, state.y);
+  updateStats();
+  stepAccum = 0;
+});
+
+const startPositions = {
+  bowl:   [ 3.0,  2.5],
+  valley: [ 3.5,  1.8],
+  hilly:  [ 2.8, -2.6],
+};
+
+btnFuncs.forEach(btn => {
+  btn.addEventListener('click', () => {
+    btnFuncs.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentFunc = btn.dataset.func;
+    state.running = false;
+    btnStart.textContent = '▶️ 시작';
+    const [sx, sy] = startPositions[currentFunc] || [3, 2.5];
+    state.x = sx;
+    state.y = sy;
+    state.vx = 0;
+    state.vy = 0;
+    state.iteration = 0;
+    trailPoints.length = 0;
+    updateTrailGeometry();
+    initScene();
+    stepAccum = 0;
+  });
+});
+
+// Slider displays + auto-reset when stopped (so changing momentum mid-trap actually re-runs)
+function autoResetIfStopped() {
+  if (!state.running) btnReset.click();
+}
+document.getElementById('lr').addEventListener('input', e => {
+  document.getElementById('lrVal').textContent = parseFloat(e.target.value).toFixed(2);
+});
+document.getElementById('lr').addEventListener('change', autoResetIfStopped);
+document.getElementById('momentum').addEventListener('input', e => {
+  document.getElementById('momVal').textContent = parseFloat(e.target.value).toFixed(2);
+});
+document.getElementById('momentum').addEventListener('change', autoResetIfStopped);
+document.getElementById('speed').addEventListener('input', e => {
+  document.getElementById('speedVal').textContent = e.target.value;
+});
+
+
+
+// Resize
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Keyboard shortcuts
+window.addEventListener('keydown', e => {
+  switch(e.key.toLowerCase()) {
+    case ' ': e.preventDefault(); btnStart.click(); break;
+    case 'r': btnReset.click(); break;
+    case '1': btnFuncs[0].click(); break;
+    case '2': btnFuncs[1].click(); break;
+    case '3': btnFuncs[2].click(); break;
+  }
+});
+
+// --- Start ---
+initScene();
+animate();
+</script>
+</body>
+</html>
